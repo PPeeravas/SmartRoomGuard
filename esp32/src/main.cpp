@@ -1,80 +1,65 @@
+// Gateway only: STM32 (UART) <-> NETPIE (MQTT). All alarm logic lives on the STM32.
 #include <Arduino.h>
 #include <WiFi.h>
 #include <PubSubClient.h>
-#include "secrets.h" // TODO: add WiFi password at `include/secrets.h`
+#include "secrets.h"  // copy include/secrets.example.h and fill it in
+
+#define LINK_RX 18  // <- Nucleo PA9 (D8)
+#define LINK_TX 17  // -> Nucleo PA10 (D2)
+HardwareSerial& stm32 = Serial1;
+
+const unsigned long MIN_PUBLISH_MS = 1000;  // distance-only changes: at most 1 publish/s
 
 WiFiClient wifi;
 PubSubClient mqtt(wifi);
-void onMessage(char* topic, byte* payload, unsigned int length);
-void onCommand(const String& cmd);
-void setState(const char* s);
-void connectMqtt();
 
-// ---- Fake STM32 (until the Nucleo is ready) ----
-String state = "DISARMED";
-int door = 0;
-bool changed = true;
-unsigned long armingStartMs = 0, lastPublishMs = 0;
+// ---- STM32 -> NETPIE ----
+char lastState[12] = "";
+int lastDoor = -1;
+unsigned long lastPublishMs = 0;
 
-void readMonitor() ;
+void handleStatusLine(const String& line) {
+  char state[12];
+  int door, dist;
+  if (sscanf(line.c_str(), "S,%11[^,],%d,%d", state, &door, &dist) != 3) return;  // ignore other lines
 
-void setup() {
-  Serial.begin(115200);
-  WiFi.mode(WIFI_STA);  // station mode: join a network, don't create one
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  bool important = strcmp(state, lastState) != 0 || door != lastDoor;
+  if (!important && millis() - lastPublishMs < MIN_PUBLISH_MS) return;
 
-  Serial.print("Connecting");
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.print("\nIP: ");
-  Serial.println(WiFi.localIP());
-  mqtt.setServer("mqtt.netpie.io", 1883);
-  mqtt.setCallback(onMessage);
-}
-
-
-void loop() {
-  connectMqtt();
-  mqtt.loop();
-  readMonitor();
-
-  if (state == "ARMING" && millis() - armingStartMs >= 10000) setState("ARMED");
-
-  if (changed || millis() - lastPublishMs >= 2000) {  // on change + every 2 s
-    changed = false;
+  char json[96];
+  snprintf(json, sizeof json, "{\"data\":{\"state\":\"%s\",\"door\":%d,\"dist\":%d}}", state, door, dist);
+  if (mqtt.publish("@shadow/data/update", json)) {
+    strcpy(lastState, state);
+    lastDoor = door;
     lastPublishMs = millis();
-    char json[96];
-    snprintf(json, sizeof json, "{\"data\":{\"state\":\"%s\",\"door\":%d,\"dist\":%d}}",
-             state.c_str(), door, 100);
-    mqtt.publish("@shadow/data/update", json);
+    Serial.printf("pub %s\n", json);
   }
 }
 
-
-
-void setState(const char* s) { state = s; changed = true; }
-
-void onCommand(const String& cmd) {
-  if (cmd == "ARM" && state == "DISARMED") { setState("ARMING"); armingStartMs = millis(); }
-  else if (cmd == "DISARM" && (state == "ARMED" || state == "ALARM" || state == "SILENCED")) setState("DISARMED");
-  else if (cmd == "SILENCE" && state == "ALARM") setState("SILENCED");
-}
-
-void readMonitor() {  // type o = door open, c = door closed
-  while (Serial.available()) {
-    char c = Serial.read();
-    if (c == 'o') { door = 1; changed = true; if (state == "ARMED") setState("ALARM"); }
-    if (c == 'c') { door = 0; changed = true; }
+void readLink() {
+  static String line;
+  while (stm32.available()) {
+    char c = stm32.read();
+    if (c == '\n') {
+      line.trim();  // drop '\r'
+      handleStatusLine(line);
+      line = "";
+    } else if (line.length() < 64) {
+      line += c;
+    }
   }
 }
 
+// ---- NETPIE -> STM32 ----
 void onMessage(char* topic, byte* payload, unsigned int length) {
-  String msg;
-  for (unsigned int i = 0; i < length; i++) msg += (char)payload[i];
-  Serial.printf("%s -> %s\n", topic, msg.c_str());
-  onCommand(msg);
+  String cmd;
+  for (unsigned int i = 0; i < length; i++) cmd += (char)payload[i];
+  cmd.trim();
+  Serial.printf("%s -> %s\n", topic, cmd.c_str());
+
+  if (cmd == "ARM" || cmd == "DISARM" || cmd == "SILENCE") {
+    stm32.printf("C,%s\n", cmd.c_str());
+  }
 }
 
 void connectMqtt() {
@@ -88,4 +73,29 @@ void connectMqtt() {
       delay(2000);
     }
   }
+}
+
+void setup() {
+  Serial.begin(115200);
+  stm32.begin(115200, SERIAL_8N1, LINK_RX, LINK_TX);
+
+  WiFi.mode(WIFI_STA);  // station mode: join a network, don't create one
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("Connecting");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.print("\nIP: ");
+  Serial.println(WiFi.localIP());
+
+  mqtt.setServer("mqtt.netpie.io", 1883);
+  mqtt.setCallback(onMessage);
+}
+
+void loop() {
+  connectMqtt();
+  mqtt.loop();
+  readLink();
+  while (Serial.available()) stm32.write(Serial.read());  // debug: type C,ARM in the monitor
 }
