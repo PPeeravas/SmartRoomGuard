@@ -13,7 +13,7 @@ UART_HandleTypeDef huart2;
 /* USER CODE BEGIN PV */
 enum
 {
-    ARM_DELAY_MS = 10000, //10 seconds to leave
+    ARM_DELAY_MS = 10000,    // 10 seconds to leave
     BUTTON_DEBOUNCE_MS = 25, // Debounce for B1 button
     BUZZER_BEEP_MS = 40,
     BUZZER_PERIOD_MS = 1000,
@@ -40,17 +40,16 @@ typedef enum
 } AlarmCommand;
 
 static const char *const stateNames[] = {
-    [DISARMED] = "DISARMED", [ARMING] = "ARMING", [ARMED] = "ARMED",
-    [ALARM] = "ALARM", [SILENCED] = "SILENCED"
-};
+    [DISARMED] = "DISARMED", [ARMING] = "ARMING", [ARMED] = "ARMED", [ALARM] = "ALARM", [SILENCED] = "SILENCED"};
 
 /* Inspect this snapshot in CubeIDE Live Expressions during sensor bring-up. */
-static volatile SensorReadings sensorReadings = { .distanceCm = -1 };
+static volatile SensorReadings sensorReadings = {.distanceCm = -1};
 static uint8_t receivedByte;
 static volatile uint8_t commandRx[COMMAND_RX_CAPACITY];
 static volatile uint8_t commandWrite;
 static volatile uint8_t commandRead;
 static volatile bool commandRxLost;
+AlarmState state;
 /* USER CODE END PV */
 
 void SystemClock_Config(void);
@@ -84,7 +83,7 @@ int main(void)
     }
 
     SensorReadings previous = Sensors_Update();
-    AlarmState state = DISARMED;
+    state = DISARMED;
     uint32_t stateStartedMs = HAL_GetTick();
     uint32_t lastReportMs = stateStartedMs - STATUS_INTERVAL_MS;
     /* USER CODE END 2 */
@@ -348,11 +347,20 @@ static void UpdateIndicators(AlarmState state, uint32_t elapsedMs)
     bool ledOn = false;
     switch (state)
     {
-        case DISARMED: break;
-        case ARMING:   ledOn = elapsedMs % 500 < 250; break;
-        case ARMED:    ledOn = true; break;
-        case ALARM:    ledOn = elapsedMs % 200 < 100; break;
-        case SILENCED: ledOn = elapsedMs % 2000 < 1000; break;
+    case DISARMED:
+        break;
+    case ARMING:
+        ledOn = elapsedMs % 500 < 250;
+        break;
+    case ARMED:
+        ledOn = true;
+        break;
+    case ALARM:
+        ledOn = elapsedMs % 200 < 100;
+        break;
+    case SILENCED:
+        ledOn = elapsedMs % 2000 < 1000;
+        break;
     }
     bool buzzerOn = state == ALARM && elapsedMs % BUZZER_PERIOD_MS < BUZZER_BEEP_MS;
     HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, ledOn ? GPIO_PIN_SET : GPIO_PIN_RESET);
