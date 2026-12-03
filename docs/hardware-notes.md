@@ -14,6 +14,14 @@ STM32 firmware pin map. USART1 is the NodeMCU link and USART2 is the debug port.
 | Onboard B1                  | PC13, active-low arm/disarm button                   |
 | Debug serial TX             | PA2 (USART2), routed to the ST-LINK Virtual COM Port |
 
+## UART wiring
+
+| Nucleo-F411RE      | ESP32-S3      |
+| ------------------ | ------------- |
+| `D8` / `PA9` (TX)  | `GPIO18` (RX) |
+| `D2` / `PA10` (RX) | `GPIO17` (TX) |
+| `GND`              | `GND`         |
+
 - Connect the [HC-SR04](https://cdn.sparkfun.com/datasheets/Sensors/Proximity/HCSR04.pdf)
   to 5 V and common ground. ST specifies PB10 as a
   [5 V-tolerant input](https://www.st.com/resource/en/datasheet/stm32f411re.pdf).
